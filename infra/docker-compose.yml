@@ -1,0 +1,39 @@
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: shelly-mosquitto
+    entrypoint: ["/bin/sh", "/entrypoint.sh"]
+    environment:
+      MQTT_USER: ${MQTT_USER}
+      MQTT_PASS: ${MQTT_PASS}
+    ports:
+      - "1883:1883"
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./mosquitto/entrypoint.sh:/entrypoint.sh:ro
+      - mosquitto_data:/mosquitto/data
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ..
+      dockerfile: src/ShellyCloudHub.Api/Dockerfile
+    container_name: shelly-cloud-hub-api
+    depends_on:
+      - mosquitto
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      Mqtt__Host: mosquitto
+      Mqtt__Port: "1883"
+      Mqtt__Username: ${MQTT_USER}
+      Mqtt__Password: ${MQTT_PASS}
+      Mqtt__ClientId: shelly-cloud-hub-azure
+      Shelly__DataDir: /app/data
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
+
+volumes:
+  mosquitto_data:

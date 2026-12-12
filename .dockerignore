@@ -1,0 +1,10 @@
+**/bin/
+**/obj/
+.git/
+.vs/
+.idea/
+infra/data/
+infra/.env
+**/devices.json
+*.user
+*.suo

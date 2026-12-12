@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ShellyCloudHub · Control Panel</title>
+    <link rel="stylesheet" href="styles.css" />
+    <script src="https://cdn.jsdelivr.net/npm/@microsoft/signalr@8/dist/browser/signalr.min.js"></script>
+</head>
+<body>
+    <main class="container">
+        <header class="topbar">
+            <div class="brand">
+                <div class="brand-icon">⚡</div>
+                <div>
+                    <h1>ShellyCloudHub</h1>
+                    <div class="conn-pill">
+                        <span id="conn-dot" class="dot"></span>
+                        <span id="conn-text">Connecting to SignalR...</span>
+                    </div>
+                </div>
+            </div>
+            <div class="topbar-actions">
+                <button class="btn-secondary" type="button" onclick="refreshAll()" title="Request live status from all Shelly devices">
+                    ↻ Refresh
+                </button>
+                <button class="btn-danger-outline" type="button" onclick="turnOffAll()" title="Turn off all channels">
+                    ⏻ All Off
+                </button>
+                <button class="btn-primary" type="button" onclick="openCreateModal()">
+                    <span>+</span> New Shelly
+                </button>
+            </div>
+        </header>
+
+        <section class="kpi-strip">
+            <div class="kpi-card">
+                <div class="kpi-label">Devices</div>
+                <div class="kpi-value" id="kpi-total">0</div>
+            </div>
+            <div class="kpi-card">
+                <div class="kpi-label">Online</div>
+                <div class="kpi-value" id="kpi-online">0</div>
+            </div>
+            <div class="kpi-card">
+                <div class="kpi-label">Total Power</div>
+                <div class="kpi-value"><span id="kpi-watts">0.0</span> <span class="kpi-unit">W</span></div>
+            </div>
+        </section>
+
+        <section id="devices-grid" class="grid"></section>
+    </main>
+
+    <!-- Guided modal to register or edit Shelly devices -->
+    <div id="modal-backdrop" class="modal-backdrop" hidden>
+        <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+            <div class="modal-header">
+                <div>
+                    <h2 id="modal-title">Add a Shelly Device</h2>
+                    <p id="modal-subtitle" class="modal-subtitle">Choose a preset for your model or configure the parameters manually.</p>
+                </div>
+                <button class="btn-close" type="button" onclick="closeModal()" aria-label="Close">×</button>
+            </div>
+
+            <form id="device-form">
+                <div id="presets-section">
+                    <span class="section-label">1. Device Model (Quick Preset)</span>
+                    <div class="presets-grid">
+                        <button type="button" class="preset-btn active" data-preset="plug_gen1" onclick="selectPreset('plug_gen1')">
+                            <div class="preset-title">🔌 Plug S / Shelly 1 (Gen1)</div>
+                            <div class="preset-sub">1 channel · shellies/&lt;id&gt;</div>
+                        </button>
+                        <button type="button" class="preset-btn" data-preset="plus_gen2" onclick="selectPreset('plus_gen2')">
+                            <div class="preset-title">⚡ Plus Plug S / Mini (Gen2/3)</div>
+                            <div class="preset-sub">1 channel · JSON RPC</div>
+                        </button>
+                        <button type="button" class="preset-btn" data-preset="dual_gen2" onclick="selectPreset('dual_gen2')">
+                            <div class="preset-title">🎛️ Plus 2PM (2 channels)</div>
+                            <div class="preset-sub">2 channels · Gen2/Gen3</div>
+                        </button>
+                        <button type="button" class="preset-btn" data-preset="pro4_gen2" onclick="selectPreset('pro4_gen2')">
+                            <div class="preset-title">🏭 Pro 4PM (4 channels)</div>
+                            <div class="preset-sub">4 channels · Gen2/Gen3</div>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="form-row">
+                    <div class="field">
+                        <label for="f-name">Display Name</label>
+                        <input id="f-name" type="text" required placeholder="e.g. Living Room Plug" />
+                        <span class="field-hint">Friendly name shown on the dashboard</span>
+                    </div>
+                    <div class="field">
+                        <label for="f-id">Device ID (MQTT)</label>
+                        <input id="f-id" type="text" required placeholder="shellyplug-s-AABBCCDDEEFF" />
+                        <span id="f-id-hint" class="field-hint">Found in /shelly or MQTT settings</span>
+                    </div>
+                </div>
+
+                <div class="form-row">
+                    <div class="field">
+                        <label>Generation</label>
+                        <div class="segmented">
+                            <button type="button" class="seg-btn active" data-gen="Gen1" onclick="setGeneration('Gen1')">Gen1</button>
+                            <button type="button" class="seg-btn" data-gen="Gen2Plus" onclick="setGeneration('Gen2Plus')">Gen2 / Gen3</button>
+                        </div>
+                    </div>
+                    <div class="field">
+                        <label>Channels (Relays)</label>
+                        <div class="stepper">
+                            <button type="button" id="btn-ch-minus">−</button>
+                            <span id="channel-count-display">1</span>
+                            <button type="button" id="btn-ch-plus">+</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="preview-box">
+                    <div class="preview-title">MQTT topics monitored by the backend</div>
+                    <div class="preview-line"><span>Subscription:</span> <strong id="preview-sub">shellies/shellyplug-s-XXXXXX/#</strong></div>
+                    <div class="preview-line"><span>Channel 0 command:</span> <strong id="preview-cmd">shellies/shellyplug-s-XXXXXX/relay/0/command</strong></div>
+                </div>
+
+                <details id="advanced-details" class="advanced">
+                    <summary>Advanced options (custom MQTT prefix)</summary>
+                    <div class="field">
+                        <label for="f-prefix">Custom MQTT Prefix (optional)</label>
+                        <input id="f-prefix" type="text" placeholder="Leave blank to use the Shelly default" />
+                        <span class="field-hint">Only needed if you enabled a custom MQTT prefix in the Shelly web UI</span>
+                    </div>
+                </details>
+
+                <div id="form-error" class="form-error" hidden></div>
+
+                <div class="modal-footer">
+                    <button type="button" class="btn-secondary" onclick="closeModal()">Cancel</button>
+                    <button type="submit" id="btn-submit-device" class="btn-primary">Save & Subscribe</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div id="toast-stack" class="toast-stack"></div>
+
+    <script src="app.js"></script>
+</body>
+</html>

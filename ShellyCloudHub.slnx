@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ShellyCloudHub.Api/ShellyCloudHub.Api.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ShellyCloudHub.Api.Tests/ShellyCloudHub.Api.Tests.csproj" />
+  </Folder>
+</Solution>
