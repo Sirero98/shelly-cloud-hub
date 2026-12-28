@@ -10,11 +10,6 @@ on:
       - ".github/workflows/cd-app.yml"
   workflow_dispatch:
 
-env:
-  IMAGE_NAME: ghcr.io/sirero98/shelly-cloud-hub
-  RG_NAME: rg-shellyhub-dev
-  VM_NAME: vm-shellyhub-dev
-
 concurrency:
   group: cd-app-dev
   cancel-in-progress: false
@@ -32,10 +27,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Compute immutable image tag
+      - name: Compute lowercase GHCR image & immutable tag
         id: meta
         run: |
+          IMAGE_NAME="ghcr.io/${GITHUB_REPOSITORY,,}"
           SHORT_SHA="${GITHUB_SHA::7}"
+          echo "IMAGE_NAME=${IMAGE_NAME}" >> "$GITHUB_ENV"
           echo "image_tag=${IMAGE_NAME}:sha-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
 
       - name: Login to GitHub Container Registry
@@ -60,6 +57,9 @@ jobs:
     needs: build-and-push
     runs-on: ubuntu-latest
     environment: dev
+    env:
+      TF_PROJECT: ${{ vars.TF_PROJECT || 'shellyhub' }}
+      TF_ENVIRONMENT: ${{ vars.TF_ENVIRONMENT || 'dev' }}
     permissions:
       id-token: write
       contents: read
@@ -81,6 +81,9 @@ jobs:
           GHCR_USER: ${{ github.actor }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          RG_NAME="rg-${TF_PROJECT}-${TF_ENVIRONMENT}"
+          VM_NAME="vm-${TF_PROJECT}-${TF_ENVIRONMENT}"
+
           if ! az vm show --resource-group "$RG_NAME" --name "$VM_NAME" >/dev/null 2>&1; then
             echo "::notice::VM '${VM_NAME}' is not currently deployed (cost-saving mode). Image '${API_IMAGE}' is published in GHCR and ready."
             exit 0
@@ -97,6 +100,7 @@ jobs:
           chmod +x /opt/shelly-cloud-hub/infra/mosquitto/entrypoint.sh
 
           /usr/local/bin/fetch-mqtt-env.sh
+          printf 'API_IMAGE=%s\n' '${API_IMAGE}' >> /opt/shelly-cloud-hub/infra/.env
 
           printf '%s\n' '${GHCR_TOKEN}' | docker login ghcr.io -u '${GHCR_USER}' --password-stdin
           trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT

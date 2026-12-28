@@ -37,7 +37,7 @@ CONFIG_DIR="${ROOT_DIR}/config"
 COMMON_VARS="${CONFIG_DIR}/common.tfvars"
 STACK_VARS="${CONFIG_DIR}/${STACK}.tfvars"
 BACKEND_CONFIG="${CONFIG_DIR}/backend.hcl"
-BACKEND_KEY="shellyhub/${STACK}.tfstate"
+BACKEND_KEY="${TF_PROJECT:-shellyhub}/${STACK}.tfstate"
 
 case "${COMMAND}" in
   init)

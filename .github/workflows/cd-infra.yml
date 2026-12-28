@@ -36,6 +36,11 @@ jobs:
     name: Terraform (${{ inputs.action }} - ${{ inputs.stack }})
     runs-on: ubuntu-latest
     environment: dev
+    env:
+      TF_PROJECT: ${{ vars.TF_PROJECT || 'shellyhub' }}
+      TF_ENVIRONMENT: ${{ vars.TF_ENVIRONMENT || 'dev' }}
+      TF_LOCATION: ${{ vars.TF_LOCATION || 'westeurope' }}
+      TFSTATE_RG: ${{ vars.TFSTATE_RG || 'rg-shellyhub-tfstate' }}
     defaults:
       run:
         working-directory: infra/terraform
@@ -70,18 +75,20 @@ jobs:
           printf '%s\n' "$SSH_PUBLIC_KEY" > ~/.ssh/id_ed25519.pub
           chmod 644 ~/.ssh/id_ed25519.pub
 
+          RESOLVED_SA="${TFSTATE_STORAGE_ACCOUNT:-st${TF_PROJECT}tf${TF_UNIQUE_SUFFIX}}"
+
           cat > config/backend.hcl <<EOF
-          resource_group_name  = "rg-shellyhub-tfstate"
-          storage_account_name = "${TFSTATE_STORAGE_ACCOUNT}"
+          resource_group_name  = "${TFSTATE_RG}"
+          storage_account_name = "${RESOLVED_SA}"
           container_name       = "tfstate"
           use_azuread_auth     = true
           EOF
 
           cat > config/common.tfvars <<EOF
           subscription_id = "${AZURE_SUBSCRIPTION_ID}"
-          location        = "westeurope"
-          project         = "shellyhub"
-          environment     = "dev"
+          location        = "${TF_LOCATION}"
+          project         = "${TF_PROJECT}"
+          environment     = "${TF_ENVIRONMENT}"
           unique_suffix   = "${TF_UNIQUE_SUFFIX}"
           tags            = {}
           EOF
@@ -96,6 +103,8 @@ jobs:
           ACTION: ${{ inputs.action }}
           TARGET_STACK: ${{ inputs.stack }}
         run: |
+          TARGET_RG="rg-${TF_PROJECT}-${TF_ENVIRONMENT}"
+
           if [[ "$TARGET_STACK" == "all" ]]; then
             if [[ "$ACTION" == "destroy" ]]; then
               STACKS=("20-compute" "10-network" "00-foundation")
@@ -108,8 +117,8 @@ jobs:
 
           for stack in "${STACKS[@]}"; do
             if [[ "$ACTION" == "plan" && "$stack" != "00-foundation" ]]; then
-              if [[ "$(az group exists --name rg-shellyhub-dev)" != "true" ]]; then
-                echo "::notice::Skipping plan on ${stack}: rg-shellyhub-dev does not exist yet (apply 00-foundation first)."
+              if [[ "$(az group exists --name "$TARGET_RG")" != "true" ]]; then
+                echo "::notice::Skipping plan on ${stack}: ${TARGET_RG} does not exist yet (apply 00-foundation first)."
                 continue
               fi
             fi
@@ -128,8 +137,8 @@ jobs:
                 }
                 ;;
               destroy)
-                if [[ "$stack" != "00-foundation" && "$(az group exists --name rg-shellyhub-dev)" != "true" ]]; then
-                  echo "::notice::Skipping destroy on ${stack}: rg-shellyhub-dev is already absent."
+                if [[ "$stack" != "00-foundation" && "$(az group exists --name "$TARGET_RG")" != "true" ]]; then
+                  echo "::notice::Skipping destroy on ${stack}: ${TARGET_RG} is already absent."
                   continue
                 fi
                 ./scripts/tf.sh "$stack" destroy -auto-approve
