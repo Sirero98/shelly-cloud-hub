@@ -1,0 +1,120 @@
+name: CD - Application (GHCR & Azure VM)
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "src/**"
+      - "infra/docker-compose.yml"
+      - "infra/mosquitto/**"
+      - ".github/workflows/cd-app.yml"
+  workflow_dispatch:
+
+env:
+  IMAGE_NAME: ghcr.io/sirero98/shelly-cloud-hub
+  RG_NAME: rg-shellyhub-dev
+  VM_NAME: vm-shellyhub-dev
+
+concurrency:
+  group: cd-app-dev
+  cancel-in-progress: false
+
+jobs:
+  build-and-push:
+    name: Build & Push Image to GHCR
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image_tag: ${{ steps.meta.outputs.image_tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compute immutable image tag
+        id: meta
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          echo "image_tag=${IMAGE_NAME}:sha-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Login to GitHub Container Registry
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Build & push Docker image
+        env:
+          IMAGE_TAG: ${{ steps.meta.outputs.image_tag }}
+        run: |
+          docker build -f src/ShellyCloudHub.Api/Dockerfile \
+            -t "$IMAGE_TAG" \
+            -t "${IMAGE_NAME}:latest" \
+            .
+          docker push "$IMAGE_TAG"
+          docker push "${IMAGE_NAME}:latest"
+
+  deploy-vm:
+    name: Deploy Containers to Azure VM
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    environment: dev
+    permissions:
+      id-token: write
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Azure Login via OIDC (Passwordless)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Deploy via Azure Run Command (Zero-SSH)
+        env:
+          API_IMAGE: ${{ needs.build-and-push.outputs.image_tag }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! az vm show --resource-group "$RG_NAME" --name "$VM_NAME" >/dev/null 2>&1; then
+            echo "::notice::VM '${VM_NAME}' is not currently deployed (cost-saving mode). Image '${API_IMAGE}' is published in GHCR and ready."
+            exit 0
+          fi
+
+          BUNDLE_B64="$(tar -czf - -C infra docker-compose.yml mosquitto | base64 -w0)"
+
+          cat > /tmp/deploy-remote.sh <<EOF
+          set -euo pipefail
+          cloud-init status --wait >/dev/null || true
+
+          mkdir -p /opt/shelly-cloud-hub/infra
+          echo '${BUNDLE_B64}' | base64 -d | tar -xzf - -C /opt/shelly-cloud-hub/infra
+          chmod +x /opt/shelly-cloud-hub/infra/mosquitto/entrypoint.sh
+
+          /usr/local/bin/fetch-mqtt-env.sh
+
+          printf '%s\n' '${GHCR_TOKEN}' | docker login ghcr.io -u '${GHCR_USER}' --password-stdin
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+
+          cd /opt/shelly-cloud-hub
+          export API_IMAGE='${API_IMAGE}'
+          docker compose -f infra/docker-compose.yml --env-file infra/.env pull
+          docker compose -f infra/docker-compose.yml --env-file infra/.env up -d --no-build --remove-orphans
+          docker compose -f infra/docker-compose.yml ps
+          echo "DEPLOY_SUCCESS"
+          EOF
+
+          RESULT="$(az vm run-command invoke \
+            --resource-group "$RG_NAME" \
+            --name "$VM_NAME" \
+            --command-id RunShellScript \
+            --scripts @/tmp/deploy-remote.sh \
+            --query "value[0].message" -o tsv)"
+          rm -f /tmp/deploy-remote.sh
+
+          echo "$RESULT"
+          grep -q "DEPLOY_SUCCESS" <<<"$RESULT"

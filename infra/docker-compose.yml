@@ -21,6 +21,7 @@ services:
     restart: unless-stopped
 
   api:
+    image: ${API_IMAGE:-ghcr.io/sirero98/shelly-cloud-hub:latest}
     build:
       context: ..
       dockerfile: src/ShellyCloudHub.Api/Dockerfile
