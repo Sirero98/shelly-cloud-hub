@@ -68,7 +68,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
+      - name: Check Azure OIDC configuration
+        id: check_oidc
+        env:
+          CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+        run: |
+          if [[ -z "$CLIENT_ID" ]]; then
+            echo "::notice::Azure OIDC secrets are not configured in environment 'dev'. Skipping VM rollout (GHCR image published)."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Azure Login via OIDC (Passwordless)
+        if: steps.check_oidc.outputs.configured == 'true'
         uses: azure/login@v3
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
@@ -76,6 +89,7 @@ jobs:
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: Deploy via Azure Run Command (Zero-SSH)
+        if: steps.check_oidc.outputs.configured == 'true'
         env:
           API_IMAGE: ${{ needs.build-and-push.outputs.image_tag }}
           GHCR_USER: ${{ github.actor }}

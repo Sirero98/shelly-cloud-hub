@@ -1,8 +1,8 @@
 # ShellyCloudHub — Azure IoT Platform & Passwordless DevSecOps Pipeline
 
 [![CI](https://github.com/Sirero98/shelly-cloud-hub/actions/workflows/ci.yml/badge.svg)](.github/workflows/ci.yml)
-[![CD Infra](https://github.com/Sirero98/shelly-cloud-hub/actions/workflows/cd-infra.yml/badge.svg)](.github/workflows/cd-infra.yml)
 [![CD App](https://github.com/Sirero98/shelly-cloud-hub/actions/workflows/cd-app.yml/badge.svg)](.github/workflows/cd-app.yml)
+[![CD Infra](https://img.shields.io/badge/CD_Infra-Terraform_OIDC-844FBA?logo=githubactions&logoColor=white)](.github/workflows/cd-infra.yml)
 ![Terraform](https://img.shields.io/badge/Terraform-%3E%3D1.13-844FBA?logo=terraform&logoColor=white)
 ![Azure](https://img.shields.io/badge/Azure-OIDC%20%7C%20Key%20Vault%20%7C%20NSG-0078D4?logo=microsoftazure&logoColor=white)
 ![.NET 10](https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet&logoColor=white)
