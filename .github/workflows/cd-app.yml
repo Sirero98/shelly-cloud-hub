@@ -66,7 +66,7 @@ jobs:
       packages: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Azure Login via OIDC (Passwordless)
         uses: azure/login@v3
@@ -89,7 +89,7 @@ jobs:
           BUNDLE_B64="$(tar -czf - -C infra docker-compose.yml mosquitto | base64 -w0)"
 
           cat > /tmp/deploy-remote.sh <<EOF
-          set -euo pipefail
+          bash -euo pipefail <<'REMOTE_BASH'
           cloud-init status --wait >/dev/null || true
 
           mkdir -p /opt/shelly-cloud-hub/infra
@@ -107,6 +107,7 @@ jobs:
           docker compose -f infra/docker-compose.yml --env-file infra/.env up -d --no-build --remove-orphans
           docker compose -f infra/docker-compose.yml ps
           echo "DEPLOY_SUCCESS"
+          REMOTE_BASH
           EOF
 
           RESULT="$(az vm run-command invoke \
