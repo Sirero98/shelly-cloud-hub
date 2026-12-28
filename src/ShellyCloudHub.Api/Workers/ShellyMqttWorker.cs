@@ -15,6 +15,8 @@ public sealed class ShellyMqttWorker : BackgroundService
     private readonly IHubContext<ShellyHub> _hubContext;
     private readonly IMqttClient _mqttClient;
 
+    public bool IsConnected => _mqttClient.IsConnected;
+
     public ShellyMqttWorker(
         ILogger<ShellyMqttWorker> logger,
         IConfiguration config,
@@ -58,27 +60,46 @@ public sealed class ShellyMqttWorker : BackgroundService
 
         var options = optionsBuilder.Build();
 
-        while (!stoppingToken.IsCancellationRequested)
+        try
         {
-            try
+            while (!stoppingToken.IsCancellationRequested)
             {
-                if (!_mqttClient.IsConnected)
+                try
                 {
-                    _logger.LogInformation("Connecting to Mosquitto at {Host}:{Port}...", host, port);
-                    await _mqttClient.ConnectAsync(options, stoppingToken);
-                    await SubscribeAllRegisteredDevicesAsync(stoppingToken);
-                }
+                    if (!_mqttClient.IsConnected)
+                    {
+                        _logger.LogInformation("Connecting to Mosquitto at {Host}:{Port}...", host, port);
+                        await _mqttClient.ConnectAsync(options, stoppingToken);
+                        await SubscribeAllRegisteredDevicesAsync(stoppingToken);
+                    }
 
-                await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+                    await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning("MQTT connection error: {Message}. Retrying in 5s...", ex.Message);
+                    await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+                }
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        }
+        finally
+        {
+            if (_mqttClient.IsConnected)
             {
-                break;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning("MQTT connection error: {Message}. Retrying in 5s...", ex.Message);
-                await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+                try
+                {
+                    using var disconnectCts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                    _logger.LogInformation("Gracefully disconnecting from Mosquitto...");
+                    await _mqttClient.DisconnectAsync(cancellationToken: disconnectCts.Token);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug("Ignored error during MQTT shutdown disconnect: {Message}", ex.Message);
+                }
             }
         }
     }

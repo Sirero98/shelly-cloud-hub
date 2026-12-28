@@ -29,10 +29,18 @@ var app = builder.Build();
 app.UseDefaultFiles();
 app.UseStaticFiles();
 
+app.MapGet("/health/live", () => Results.Ok(new { status = "Healthy" }));
+app.MapGet("/health/ready", (ShellyMqttWorker worker) =>
+    worker.IsConnected
+        ? Results.Ok(new { status = "Healthy", mqtt = "Connected" })
+        : Results.Json(
+            new { status = "Unhealthy", mqtt = "Disconnected" },
+            statusCode: StatusCodes.Status503ServiceUnavailable));
+
 app.MapHub<ShellyHub>("/hubs/shelly");
 app.MapDeviceEndpoints();
 
-if (!app.Environment.IsDevelopment())
+if (!app.Environment.IsDevelopment() && !string.IsNullOrWhiteSpace(app.Configuration["ASPNETCORE_HTTPS_PORT"]))
     app.UseHttpsRedirection();
 
 app.Run();
