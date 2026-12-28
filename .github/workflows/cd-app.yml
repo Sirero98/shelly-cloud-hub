@@ -48,6 +48,7 @@ jobs:
           IMAGE_TAG: ${{ steps.meta.outputs.image_tag }}
         run: |
           docker build -f src/ShellyCloudHub.Api/Dockerfile \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             -t "$IMAGE_TAG" \
             -t "${IMAGE_NAME}:latest" \
             .
