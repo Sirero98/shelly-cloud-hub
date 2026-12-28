@@ -1,4 +1,8 @@
-# Quick Azure VM Deployment Guide (Temporary Test Environment)
+# Ad-Hoc Azure CLI Sandbox Runbook (Imperative Smoke Test)
+
+> [!NOTE]
+> This document is an **ad-hoc imperative Azure CLI (`az`) runbook** for spinning up an isolated, disposable smoke-test VM (`rg-shelly-test`) in minutes without Terraform state.
+> **Primary Platform Architecture:** Production infrastructure and passwordless deployments are managed declaratively via multi-stack Terraform in **[`infra/terraform/README.md`](terraform/README.md)** and automated through **[`.github/workflows/cd-infra.yml`](../.github/workflows/cd-infra.yml)** and **[`.github/workflows/cd-app.yml`](../.github/workflows/cd-app.yml)**.
 
 Step-by-step guide to spin up **ShellyCloudHub** (authenticated Mosquitto + .NET 10 API + SignalR) on a temporary Azure Ubuntu VM (`rg-shelly-test`) and tear everything down cleanly when done.
 
