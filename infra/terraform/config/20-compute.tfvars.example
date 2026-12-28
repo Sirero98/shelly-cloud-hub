@@ -1,0 +1,4 @@
+vm_size             = "Standard_B2s"
+admin_username      = "azureuser"
+ssh_public_key_path = "~/.ssh/id_ed25519.pub"
+mqtt_user           = "shellyuser"

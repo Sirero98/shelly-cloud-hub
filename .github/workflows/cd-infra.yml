@@ -1,0 +1,138 @@
+name: CD - Infrastructure (Terraform)
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Terraform operation to execute"
+        required: true
+        default: "plan"
+        type: choice
+        options:
+          - plan
+          - apply
+          - destroy
+      stack:
+        description: "Target stack (or 'all' in dependency order)"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - 00-foundation
+          - 10-network
+          - 20-compute
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: cd-infra-dev
+  cancel-in-progress: false
+
+jobs:
+  terraform:
+    name: Terraform (${{ inputs.action }} - ${{ inputs.stack }})
+    runs-on: ubuntu-latest
+    environment: dev
+    defaults:
+      run:
+        working-directory: infra/terraform
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "^1.13.0"
+          terraform_wrapper: false
+
+      - name: Azure Login via OIDC (Passwordless)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Render SSH public key & Terraform config
+        env:
+          TFSTATE_STORAGE_ACCOUNT: ${{ secrets.TFSTATE_STORAGE_ACCOUNT }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          HOME_IP_CIDR: ${{ secrets.HOME_IP_CIDR }}
+          SSH_PUBLIC_KEY: ${{ secrets.SSH_PUBLIC_KEY }}
+          TF_UNIQUE_SUFFIX: ${{ vars.TF_UNIQUE_SUFFIX }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_PUBLIC_KEY" > ~/.ssh/id_ed25519.pub
+          chmod 644 ~/.ssh/id_ed25519.pub
+
+          cat > config/backend.hcl <<EOF
+          resource_group_name  = "rg-shellyhub-tfstate"
+          storage_account_name = "${TFSTATE_STORAGE_ACCOUNT}"
+          container_name       = "tfstate"
+          use_azuread_auth     = true
+          EOF
+
+          cat > config/common.tfvars <<EOF
+          subscription_id = "${AZURE_SUBSCRIPTION_ID}"
+          location        = "westeurope"
+          project         = "shellyhub"
+          environment     = "dev"
+          unique_suffix   = "${TF_UNIQUE_SUFFIX}"
+          tags            = {}
+          EOF
+
+          cat > config/10-network.tfvars <<EOF
+          home_ip_cidr     = "${HOME_IP_CIDR}"
+          app_allowed_cidr = "*"
+          EOF
+
+      - name: Execute Terraform (${{ inputs.action }} on ${{ inputs.stack }})
+        env:
+          ACTION: ${{ inputs.action }}
+          TARGET_STACK: ${{ inputs.stack }}
+        run: |
+          if [[ "$TARGET_STACK" == "all" ]]; then
+            if [[ "$ACTION" == "destroy" ]]; then
+              STACKS=("20-compute" "10-network" "00-foundation")
+            else
+              STACKS=("00-foundation" "10-network" "20-compute")
+            fi
+          else
+            STACKS=("$TARGET_STACK")
+          fi
+
+          for stack in "${STACKS[@]}"; do
+            if [[ "$ACTION" == "plan" && "$stack" != "00-foundation" ]]; then
+              if [[ "$(az group exists --name rg-shellyhub-dev)" != "true" ]]; then
+                echo "::notice::Skipping plan on ${stack}: rg-shellyhub-dev does not exist yet (apply 00-foundation first)."
+                continue
+              fi
+            fi
+
+            ./scripts/tf.sh "$stack" init
+
+            case "$ACTION" in
+              plan)
+                ./scripts/tf.sh "$stack" plan
+                ;;
+              apply)
+                ./scripts/tf.sh "$stack" apply -auto-approve || {
+                  echo "::warning::First apply failed on ${stack} (likely Azure RBAC propagation). Retrying in 30s..."
+                  sleep 30
+                  ./scripts/tf.sh "$stack" apply -auto-approve
+                }
+                ;;
+              destroy)
+                if [[ "$stack" != "00-foundation" && "$(az group exists --name rg-shellyhub-dev)" != "true" ]]; then
+                  echo "::notice::Skipping destroy on ${stack}: rg-shellyhub-dev is already absent."
+                  continue
+                fi
+                ./scripts/tf.sh "$stack" destroy -auto-approve
+                ;;
+            esac
+          done

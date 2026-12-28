@@ -1,0 +1,43 @@
+#cloud-config
+package_update: true
+packages:
+  - ca-certificates
+  - curl
+  - git
+  - jq
+
+write_files:
+  - path: /usr/local/bin/fetch-mqtt-env.sh
+    permissions: "0755"
+    content: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      KV_URI="${kv_uri}"
+      MQTT_USER="${mqtt_user}"
+      APP_USER="${admin_username}"
+      OUT_FILE="/opt/shelly-cloud-hub/infra/.env"
+
+      TOKEN=$(curl -fsS -H "Metadata:true" \
+        "http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https%3A%2F%2Fvault.azure.net" \
+        | jq -r '.access_token')
+
+      MQTT_PASS=$(curl -fsS -H "Authorization: Bearer $TOKEN" \
+        "$${KV_URI%/}/secrets/mqtt-pass?api-version=7.4" \
+        | jq -r '.value')
+
+      mkdir -p "$(dirname "$OUT_FILE")"
+      cat > "$OUT_FILE" <<EOF
+      MQTT_USER=$MQTT_USER
+      MQTT_PASS=$MQTT_PASS
+      APP_PORT=8080
+      EOF
+      chown "$APP_USER:$APP_USER" "$OUT_FILE"
+      chmod 600 "$OUT_FILE"
+      echo "OK: $OUT_FILE updated from Key Vault."
+
+runcmd:
+  - curl -fsSL https://get.docker.com | sh
+  - usermod -aG docker ${admin_username}
+  - mkdir -p /opt/shelly-cloud-hub
+  - chown -R ${admin_username}:${admin_username} /opt/shelly-cloud-hub
